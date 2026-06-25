@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from triton_kernels.numerics import InFlexData, OutFlexData
 import torch
 import triton
-from .swiglu_details._swiglu import _swiglu, _swiglu_fn
+from .swiglu_details._swiglu import _swiglu, _swiglu_fn, _silu_mul_fn
 from triton_kernels import target_info
 
 
@@ -20,6 +20,7 @@ class PrecisionConfig:
 
 
 swiglu_fn = _swiglu_fn
+silu_mul_fn = _silu_mul_fn
 
 
 class SwiGLU(torch.autograd.Function):
@@ -98,3 +99,14 @@ def swiglu_torch(a, alpha, precision_config):
     out_gelu = a_gelu * torch.sigmoid(alpha * a_gelu)
     out = out_gelu * (a_linear + 1)
     return out
+
+
+def silu_mul_torch(a, limit=None):
+    # Reference for the interleaved fused SILU epilogue: silu(gate) * up.
+    # gate = even cols, up = odd cols (same interleave convention as swiglu).
+    a_gate = a[..., ::2]
+    a_up = a[..., 1::2]
+    if limit is not None:
+        a_gate = a_gate.clamp(max=limit)
+        a_up = a_up.clamp(min=-limit, max=limit)
+    return (a_gate * torch.sigmoid(a_gate)) * a_up

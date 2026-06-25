@@ -52,6 +52,24 @@ def _swiglu_fn(input, alpha, limit):
     return compute_swiglu(gelu, linear, 1.0, alpha, limit)
 
 
+@triton.jit
+def compute_silu_mul(gate, up, scale, limit):
+    gate = gate.to(tl.float32) * scale
+    if limit is not None:
+        gate = clip(gate, limit, clip_lower=False)
+    up = up.to(tl.float32) * scale
+    if limit is not None:
+        up = clip(up, limit, clip_lower=True)
+    s = gate / (1 + tl.exp(-gate))  # silu(gate) = gate * sigmoid(gate)
+    return s * up
+
+
+@triton.jit(repr=lambda _: "_silu_mul")
+def _silu_mul_fn(input, limit):
+    gate, up = tl.split(tl.reshape(input, (input.shape[0], input.shape[1] // 2, 2)))
+    return compute_silu_mul(gate, up, 1.0, limit)
+
+
 @triton.jit(repr=swiglu_repr, launch_metadata=swiglu_launch_metadata)
 def _swiglu(Out, OutExpectedScale, OutActualScale, OutChecksumScale, A, AScale, alpha, M, N, stride_am, stride_an,
             stride_outm, stride_outn, limit: tl.constexpr, NTokens, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr,
